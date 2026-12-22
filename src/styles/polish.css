@@ -619,3 +619,47 @@ a,
 .paper-card {
   animation: fadeInUp 0.3s ease;
 }
+
+/* --- Lab status, collapsible sections, small screens --- */
+
+.lab-status--degraded,
+.lab-status--offline {
+  color: #e0a458;
+  border-color: rgba(224, 164, 88, 0.45);
+}
+
+.lab-status--degraded .pulse-dot,
+.lab-status--offline .pulse-dot {
+  background: #e0a458;
+  box-shadow: none;
+  animation: none;
+}
+
+summary.message-section-title {
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .app-shell {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  .sidebar {
+    max-height: 168px;
+    overflow-y: auto;
+  }
+
+  .sidebar-footer,
+  .sidebar-brand,
+  .app-header-tagline,
+  .lab-tools-panel {
+    display: none;
+  }
+
+  .chat-workspace {
+    min-height: 0;
+  }
+}

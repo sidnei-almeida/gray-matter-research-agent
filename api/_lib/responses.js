@@ -20,8 +20,9 @@ export function buildEnrichedResponse(result, question = null) {
     research_plan: result?.research_plan || [],
     sources,
     papers,
-    confidence: result?.confidence ?? 0.5,
+    confidence: result?.confidence ?? null,
     limitations: result?.limitations || [],
+    degraded: Boolean(result?.degraded),
     follow_up_questions: result?.follow_up_questions || [],
     structured: {
       sources: legacySources.length ? legacySources.slice(0, 20) : null,

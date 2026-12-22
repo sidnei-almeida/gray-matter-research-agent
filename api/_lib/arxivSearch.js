@@ -10,7 +10,7 @@ const ARXIV_FETCH_MAX = 12;
 const MIN_RELEVANCE_SCORE = 6;
 const MAX_RETURN_PAPERS = 3;
 const MAX_RETURN_PAPERS_DEEP = 5;
-const RECENT_YEAR_CUTOFF = 2023; // papers from this year onward when "recent" requested
+const recentYearCutoff = () => new Date().getFullYear() - 1; // when "recent" is requested
 const ARXIV_TIMEOUT_MS = Number(process.env.ARXIV_TIMEOUT_MS || 12000);
 
 const STOPWORDS = new Set([
@@ -211,20 +211,16 @@ export function buildArxivQueries(userQuery) {
     return { queries: [], intent: detectIntent(userQuery), needsClarification: true };
   }
 
-  const intent = detectIntent(userQuery);
-  const byIntent = {
-    hci: ['human-computer interaction', 'HCI user interaction', 'interaction design usability'],
-    human_ai: ['human AI interaction', 'human-centered AI', 'human-AI collaboration'],
-    hri: ['human robot interaction', 'HRI human-robot interaction', 'robotics social interaction'],
-    social: ['social interaction behavioral', 'human social behavior interaction'],
-    qa: [userQuery, 'question answering agent classifier', 'QA agent routing transformer'],
+  const phrase = normalizeQuery(userQuery);
+  const words = contentWords(userQuery).slice(0, 5);
+  const allWords = words.map((w) => `all:"${w}"`).join(' AND ');
+
+  return {
+    // One request: arXiv throttles parallel calls.
+    queries: [`(ti:"${phrase}" OR abs:"${phrase}" OR (${allWords || `all:"${phrase}"`}))`],
+    intent: detectIntent(userQuery),
+    needsClarification: false,
   };
-
-  if (byIntent[intent]) {
-    return { queries: byIntent[intent], intent, needsClarification: false };
-  }
-
-  return { queries: [userQuery, `all:${userQuery}`], intent, needsClarification: false };
 }
 
 function importantTerms(query) {
@@ -328,9 +324,8 @@ export function scorePaperRelevance(paper, userQuery, intent) {
 export function wantsRecentPapers(query) {
   const q = normalizeQuery(query);
   return [
-    'latest', 'recent', 'current', 'new', 'newest',
-    '2024', '2025', '2026', 'last year', 'this year',
-  ].some((kw) => q.includes(kw));
+    'latest', 'recent', 'recentes', 'current', 'new', 'newest', 'last year', 'this year', '202\\d',
+  ].some((kw) => new RegExp(`\\b${kw}\\b`).test(q));
 }
 
 const xmlParser = new XMLParser({
@@ -481,8 +476,13 @@ export async function searchScientificPapersStructured(userQuery, options = {}) 
     );
   }
 
-  let candidates = await fetchArxivCandidates(queries);
-  const minYear = recentOnly || wantsRecentPapers(topic) ? RECENT_YEAR_CUTOFF : null;
+  const minYear = recentOnly || wantsRecentPapers(topic) ? recentYearCutoff() : null;
+  const dated = minYear
+    ? queries.map((q) => `${q} AND submittedDate:[${minYear}01010000 TO 299912312359]`)
+    : queries;
+
+  let candidates = await fetchArxivCandidates(dated);
+  if (!candidates.length && minYear) candidates = await fetchArxivCandidates(queries);
   candidates = filterByYear(candidates, minYear);
 
   if (!candidates.length) {
@@ -536,39 +536,4 @@ export async function searchScientificPapersStructured(userQuery, options = {}) 
       : `I found ${top.length} paper(s) matching '${topic}'.`;
 
   return paperResultsPayload(message, papersOut);
-}
-
-/** Format a structured search result as context for the LLM. */
-export function formatStructuredResultForAgent(result) {
-  if (result?.type === 'clarification') {
-    const opts = (result.options || []).map((o) => `  - ${o}`).join('\n');
-    return (
-      '[ArXiv search — clarification needed]\n' +
-      `${result.message}\n\n` +
-      `Options:\n${opts}\n\n` +
-      'Do not recommend papers until the user clarifies.'
-    );
-  }
-
-  const lines = [
-    `[ArXiv search — ranked results]\n${result?.message || ''}\n`,
-    'Only cite papers listed below. Do not add papers not in this list.',
-    'Explain relevance using title/abstract only — do not invent matches.\n',
-  ];
-
-  (result?.papers || []).forEach((paper, i) => {
-    const authors = (paper.authors || []).join(', ').slice(0, 120);
-    lines.push(
-      `--- Paper ${i + 1} (relevance score: ${paper.relevanceScore ?? 0}) ---\n` +
-        `Title: ${paper.title}\n` +
-        `Authors: ${authors}\n` +
-        `Year: ${paper.year}\n` +
-        `URL: ${paper.url}\n` +
-        `Categories: ${(paper.categories || []).join(', ')}\n` +
-        `Why it matches: ${paper.whyItMatches}\n` +
-        `Abstract: ${paper.summary}\n`
-    );
-  });
-
-  return lines.join('\n');
 }

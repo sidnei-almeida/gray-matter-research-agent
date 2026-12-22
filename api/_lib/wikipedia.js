@@ -1,10 +1,8 @@
 /**
- * Wikipedia lookup via the REST summary API, with an opensearch fallback
- * when the exact title does not resolve.
+ * Wikipedia introductions via the MediaWiki API.
  */
 
-const WIKI_SUMMARY_API = 'https://en.wikipedia.org/api/rest_v1/page/summary';
-const WIKI_SEARCH_API = 'https://en.wikipedia.org/w/api.php';
+const WIKI_API = 'https://en.wikipedia.org/w/api.php';
 const WIKI_TIMEOUT_MS = Number(process.env.WIKIPEDIA_TIMEOUT_MS || 8000);
 
 const HEADERS = {
@@ -38,49 +36,36 @@ function extractTopic(message) {
   return text.replace(/\?+$/, '');
 }
 
-async function fetchSummary(title) {
-  const slug = encodeURIComponent(title.replace(/\s+/g, '_'));
-  const response = await fetchWithTimeout(`${WIKI_SUMMARY_API}/${slug}`);
-  if (!response.ok) return null;
-
-  const data = await response.json();
-  if (data?.type === 'disambiguation' || !data?.extract) return null;
-
-  return {
-    title: data.title,
-    summary: String(data.extract),
-    url: data.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${slug}`,
-  };
-}
-
-async function searchTitle(topic) {
-  const params = new URLSearchParams({
-    action: 'opensearch',
-    search: topic,
-    limit: '1',
+async function query(params) {
+  const search = new URLSearchParams({
+    action: 'query',
+    prop: 'extracts|info|pageprops',
+    exintro: '1',
+    explaintext: '1',
+    inprop: 'url',
+    redirects: '1',
     format: 'json',
+    formatversion: '2',
+    ...params,
   });
-  const response = await fetchWithTimeout(`${WIKI_SEARCH_API}?${params}`);
-  if (!response.ok) return null;
+  const response = await fetchWithTimeout(`${WIKI_API}?${search}`);
+  if (!response.ok) throw new Error(`Wikipedia returned ${response.status}`);
 
-  const [, titles] = await response.json();
-  return titles?.[0] || null;
+  const page = (await response.json())?.query?.pages?.[0];
+  if (!page?.extract || page.missing || 'disambiguation' in (page.pageprops || {})) return null;
+  return { title: page.title, summary: page.extract, url: page.fullurl };
 }
 
 /**
+ * Exact title first, then full-text search.
  * @returns {Promise<{title: string, summary: string, url: string}|null>}
  */
 export async function lookupWikipedia(message) {
   const topic = extractTopic(message);
   if (!topic) return null;
 
-  const direct = await fetchSummary(topic);
-  if (direct) return direct;
-
-  const suggested = await searchTitle(topic);
-  if (suggested && suggested.toLowerCase() !== topic.toLowerCase()) {
-    return fetchSummary(suggested);
-  }
-
-  return null;
+  return (
+    (await query({ titles: topic })) ||
+    query({ generator: 'search', gsrsearch: topic, gsrlimit: '1' })
+  );
 }

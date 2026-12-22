@@ -1,6 +1,6 @@
 /** Intent classification — LLM with heuristic fallback and tooling-aware overrides. */
 
-import { chatComplete } from './llm.js';
+import { chatJson } from './llm.js';
 import { extractPaperTopic, isValidPaperTopic } from './arxivSearch.js';
 
 export const INTENTS = [
@@ -42,39 +42,52 @@ const PAPER_EXPLICIT_KEYWORDS = [
 
 const COMPARE_KEYWORDS = ['compare', 'versus', ' vs ', ' vs.', 'difference between', 'contrast'];
 
-export const RECENT_KEYWORDS = ['latest', 'recent', 'current', 'new', '2024', '2025', '2026'];
+const RECENT_KEYWORDS = ['latest', 'recent', 'current', 'new', 'newest', '202\\d'];
+
+export function mentionsRecency(text) {
+  return new RegExp(`\\b(${RECENT_KEYWORDS.join('|')})\\b`, 'i').test(String(text || ''));
+}
 
 const EXPLAIN_KEYWORDS = ['what is', 'who is', 'explain', 'define', 'tell me about', 'how does'];
 
-const CLASSIFIER_PROMPT = `Classify the user query for a research agent (science + technology tooling).
+const CLASSIFIER_PROMPT = `You route questions for a research agent (science and technology).
+Use the conversation to resolve references such as "it" or "the second paper".
 
-Return ONLY valid JSON with keys:
-- intent: one of {intents}
-- tools_required: array from ["arxiv","wikipedia","web_search","calculator"]
-- tools_optional: array (same values) — tools that may run only as complement
-- needs_clarification: boolean
-- clarification_question: string (empty if not needed)
-- research_depth: one of "quick","standard","deep"
-- query_rewrite: clearer search-friendly version of the query
-- reason: short string explaining the routing choice
+Fields:
+- tools_required: the tools needed to answer well. Empty for greetings, small talk and
+  questions about the conversation itself.
+- search_query: a short, self-contained English search query with references resolved.
+- topic: the main subject in English, as an encyclopedia title (e.g. "CRISPR").
+- calc_expression: for calculations, one math.js expression (e.g. "0.15 * 2340"), else "".
+- language: language of the user's message.
+- needs_clarification: true only if the question cannot be researched at all. Prefer a
+  reasonable interpretation. Write clarification_question in the user's language.
 
-Routing rules (critical):
-1. Questions about tools, libraries, platforms, frameworks, vector databases, or alternatives
-   (FAISS, Qdrant, Milvus, RAG stacks, embeddings, production deploy) are NOT paper_search.
-   Use intent "technology_discovery" or "tool_comparison" with tools_required including "web_search".
-   Put "arxiv" in tools_optional only, never as the only required tool, unless the user explicitly asks for papers.
+Routing:
+1. Tools, libraries, platforms, vector databases, comparisons -> web_search.
+2. Papers, studies, scientific literature -> arxiv.
+3. "What is X" / explain / define -> wikipedia, plus web_search for current details.
+4. News, recent events, people in office, prices, anything after 2024 -> web_search.
+5. Arithmetic -> calculator only.`;
 
-2. Use "paper_search" or require "arxiv" only when the user asks for papers, arXiv, studies,
-   scientific literature, publications, or benchmarks from research articles.
-
-3. "What is X" / "explain" / "define" → concept_explanation; prefer wikipedia optional, not required arxiv.
-
-4. "latest/new/current" about **tools or technologies** → web_search first, not arxiv first.
-
-5. Comparisons like "Qdrant vs Milvus" → tool_comparison + web_search.
-
-User query: {query}
-`;
+const CLASSIFIER_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'intent', 'tools_required', 'search_query', 'topic', 'calc_expression',
+    'language', 'needs_clarification', 'clarification_question',
+  ],
+  properties: {
+    intent: { type: 'string', enum: INTENTS },
+    tools_required: { type: 'array', items: { type: 'string', enum: TOOL_NAMES } },
+    search_query: { type: 'string' },
+    topic: { type: 'string' },
+    calc_expression: { type: 'string' },
+    language: { type: 'string', enum: ['en', 'pt', 'es', 'other'] },
+    needs_clarification: { type: 'boolean' },
+    clarification_question: { type: 'string' },
+  },
+};
 
 /** @returns {object} a fresh IntentResult */
 export function makeIntent(fields = {}) {
@@ -86,6 +99,10 @@ export function makeIntent(fields = {}) {
     clarification_question: '',
     research_depth: 'standard',
     query_rewrite: '',
+    topic: '',
+    calc_expression: '',
+    language: 'en',
+    from_llm: false,
     reason: '',
     ...fields,
   };
@@ -121,7 +138,7 @@ export function isToolingQuery(query) {
   if (!isToolingDomainQuery(query)) return false;
   const q = String(query || '').toLowerCase();
   if (isToolingActionQuery(query)) return true;
-  if (RECENT_KEYWORDS.some((kw) => q.includes(kw))) return true;
+  if (mentionsRecency(q)) return true;
   return q.includes('technology') || q.includes('technologies');
 }
 
@@ -173,10 +190,13 @@ export function applyRoutingOverrides(result, query) {
   if (isExplicitPaperRequest(query)) {
     const tools = [...result.tools_required];
     if (!tools.includes('arxiv')) tools.unshift('arxiv');
-    if (RECENT_KEYWORDS.some((kw) => q.includes(kw)) && !tools.includes('web_search')) {
+    if (mentionsRecency(q) && !tools.includes('web_search')) {
       tools.push('web_search');
     }
-    const topic = extractPaperTopic(query) || result.query_rewrite || query;
+    // The classifier's query is already in English, which arXiv needs.
+    const topic = result.from_llm
+      ? result.query_rewrite
+      : extractPaperTopic(query) || result.query_rewrite || query;
     result.intent = tools.length > 1 ? 'mixed_research' : 'paper_search';
     result.tools_required = normalizeTools(tools);
     result.tools_optional = normalizeTools(result.tools_optional);
@@ -229,8 +249,10 @@ function heuristicClassify(query, depth = 'standard') {
   const q = String(query || '').toLowerCase().trim();
 
   const looksMathy =
-    ['calculate', 'compute', 'sqrt', 'sin(', 'cos('].some((kw) => q.includes(kw)) ||
-    (/[\d+\-*/^=]/.test(q) && ['+', '-', '*', '/', '='].some((c) => q.includes(c)));
+    /\b(calculate|compute|sqrt|sin|cos)\b/.test(q) ||
+    /\d\s*[+*/^]\s*\(?\d/.test(q) ||
+    /\d\s+-\s+\d/.test(q) ||
+    /\d\s*%\s*(of|de)\s*\d/.test(q);
 
   if (looksMathy) {
     return makeIntent({
@@ -244,7 +266,7 @@ function heuristicClassify(query, depth = 'standard') {
 
   if (isExplicitPaperRequest(query)) {
     const tools = ['arxiv'];
-    if (RECENT_KEYWORDS.some((kw) => q.includes(kw))) tools.push('web_search');
+    if (mentionsRecency(q)) tools.push('web_search');
     const topic = extractPaperTopic(query) || query;
     return applyRoutingOverrides(
       makeIntent({
@@ -310,7 +332,7 @@ function heuristicClassify(query, depth = 'standard') {
     );
   }
 
-  if (RECENT_KEYWORDS.some((kw) => q.includes(kw))) {
+  if (mentionsRecency(q)) {
     const tools = ['web_search'];
     if (['agent', 'llm', 'model'].some((kw) => q.includes(kw)) && !isToolingDomainQuery(query)) {
       tools.push('arxiv');
@@ -336,73 +358,41 @@ function heuristicClassify(query, depth = 'standard') {
   });
 }
 
-function parseClassifierJson(text) {
-  const match = String(text || '').trim().match(/\{[\s\S]*\}/);
-  if (!match) return null;
+/** LLM classification with a keyword fallback and routing overrides. */
+export async function classifyIntent(query, depth = 'standard', history = []) {
   try {
-    return JSON.parse(match[0]);
-  } catch {
-    return null;
-  }
-}
+    const context = history
+      .slice(-4)
+      .map((m) => `${m.role}: ${m.content.slice(0, 500)}`)
+      .join('\n');
 
-/** LLM classification with safe heuristic fallback and routing overrides. */
-export async function classifyIntent(query, depth = 'standard') {
-  const prompt = CLASSIFIER_PROMPT
-    .replace('{intents}', INTENTS.join(', '))
-    .replace('{query}', query);
+    const data = await chatJson(
+      [
+        { role: 'system', content: CLASSIFIER_PROMPT },
+        { role: 'user', content: `Conversation so far:\n${context || '(none)'}\n\nNew message:\n${query}` },
+      ],
+      CLASSIFIER_SCHEMA,
+      { tier: 'fast', temperature: 0, maxTokens: 1024 }
+    );
 
-  try {
-    const content = await chatComplete([
-      {
-        role: 'system',
-        content:
-          'You classify research and technology queries. ' +
-          'Route vector DB / RAG tooling questions to web_search, not arXiv-only. ' +
-          'Return JSON only.',
-      },
-      { role: 'user', content: prompt },
-    ]);
+    const result = makeIntent({
+      intent: data.intent,
+      tools_required: normalizeTools(data.tools_required),
+      needs_clarification: data.needs_clarification && Boolean(data.clarification_question),
+      clarification_question: data.clarification_question,
+      research_depth: depth,
+      query_rewrite: data.search_query.trim() || query,
+      topic: data.topic.trim(),
+      calc_expression: data.calc_expression.trim(),
+      language: data.language,
+      from_llm: true,
+    });
 
-    const data = parseClassifierJson(content);
-    if (data) {
-      let intent = data.intent || 'general_chat';
-      if (!INTENTS.includes(intent)) intent = 'general_chat';
-
-      const tools = normalizeTools(data.tools_required || []);
-      const optional = normalizeTools(data.tools_optional || []);
-
-      let rd = data.research_depth || depth;
-      if (!['quick', 'standard', 'deep'].includes(rd)) rd = depth;
-
-      let rewrite = String(data.query_rewrite || query).trim();
-      if (!isToolingQuery(query) && !isExplicitPaperRequest(query)) {
-        const extracted = extractPaperTopic(query);
-        if (extracted && isValidPaperTopic(extracted)) {
-          rewrite = extracted;
-        } else if (!isValidPaperTopic(rewrite)) {
-          rewrite = extracted || query;
-        }
-      } else if (!isValidPaperTopic(rewrite)) {
-        rewrite = query;
-      }
-
-      const result = makeIntent({
-        intent,
-        tools_required: tools,
-        tools_optional: optional,
-        needs_clarification: Boolean(data.needs_clarification),
-        clarification_question: String(data.clarification_question || ''),
-        research_depth: rd,
-        query_rewrite: rewrite,
-        reason: String(data.reason || ''),
-      });
-
-      return applyRoutingOverrides(result, query);
-    }
+    // Small talk and arithmetic need no keyword overrides.
+    if (!result.tools_required.length || result.intent === 'calculation') return result;
+    return applyRoutingOverrides(result, query);
   } catch (error) {
-    console.warn('Intent classifier LLM failed, using heuristics:', error.message);
+    console.warn('Intent classifier failed, using keywords:', error.message);
+    return heuristicClassify(query, depth);
   }
-
-  return applyRoutingOverrides(heuristicClassify(query, depth), query);
 }

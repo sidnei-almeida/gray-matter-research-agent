@@ -133,28 +133,9 @@ export function normalizeConfidenceScore(value) {
   return Number.isFinite(num) ? num : null;
 }
 
-export function isLowConfidence(confidence, confidenceScore, intent = null) {
-  const score =
-    normalizeConfidenceScore(confidenceScore) ??
-    normalizeConfidenceScore(confidence);
-
-  if (score != null && score >= 0.45) return false;
-
-  if (
-    intent &&
-    ['technology_discovery', 'tool_comparison', 'web_research', 'concept_explanation'].includes(
-      intent
-    ) &&
-    score != null &&
-    score >= 0.35
-  ) {
-    return false;
-  }
-
-  if (score != null && score < 0.4) return true;
-
-  const label = String(confidence || '').toLowerCase();
-  return label === 'low' || label === 'clarification' || label === 'uncertain';
+export function isLowConfidence(confidence, confidenceScore) {
+  const score = normalizeConfidenceScore(confidenceScore) ?? normalizeConfidenceScore(confidence);
+  return score != null && score < 0.4;
 }
 
 export function normalizeAgentResponse(data, processingTime = 0) {

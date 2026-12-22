@@ -4,13 +4,6 @@ function formatAuthors(authors = []) {
   return `${authors.slice(0, 2).join(', ')} +${authors.length - 2}`;
 }
 
-function formatScore(score) {
-  if (score == null) return null;
-  const num = Number(score);
-  if (!Number.isFinite(num)) return null;
-  return num <= 1 ? `${Math.round(num * 100)}%` : `${Math.round(num)}%`;
-}
-
 export default function PaperCard({ paper }) {
   if (!paper) return null;
 
@@ -22,11 +15,9 @@ export default function PaperCard({ paper }) {
     url,
     pdfUrl,
     categories = [],
-    relevanceScore,
     whyItMatches,
   } = paper;
 
-  const scoreLabel = formatScore(relevanceScore);
   const abstractPreview =
     abstract && abstract.length > 220 ? `${abstract.slice(0, 220).trim()}…` : abstract;
 
@@ -34,7 +25,6 @@ export default function PaperCard({ paper }) {
     <article className="paper-card card">
       <header className="paper-card-header">
         <h4 className="paper-card-title">{title}</h4>
-        {scoreLabel ? <span className="paper-card-score">{scoreLabel} match</span> : null}
       </header>
 
       <p className="paper-card-meta">

@@ -1,4 +1,4 @@
-import { FlaskConical, GripVertical, MessageCircle, Plus, Trash2 } from 'lucide-react';
+import { FlaskConical, MessageCircle, Plus, Trash2 } from 'lucide-react';
 import { groupConversationsByDate } from '../utils/dateGroups';
 import AgentAvatar from './AgentAvatar';
 import GmLogo from './GmLogo';
@@ -16,10 +16,6 @@ export default function Sidebar({
     <aside className="sidebar">
       <div className="sidebar-brand">
         <GmLogo variant="compact" />
-        <span className="sidebar-status">
-          <span className="pulse-dot" aria-hidden="true" />
-          Lab Online
-        </span>
       </div>
 
       <button type="button" className="new-chat-button" onClick={onCreateConversation}>
@@ -54,11 +50,6 @@ export default function Sidebar({
                           strokeWidth={1.6}
                         />
                         <span className="conversation-title">{conv.title}</span>
-                        {isActive ? (
-                          <span className="conversation-more" aria-hidden="true">
-                            <GripVertical size={14} strokeWidth={2} />
-                          </span>
-                        ) : null}
                       </button>
                       <button
                         type="button"

@@ -5,7 +5,7 @@ function formatScore(score) {
   return num <= 1 ? `${Math.round(num * 100)}%` : `${Math.round(num)}%`;
 }
 
-export default function SourceCard({ source, url: legacyUrl }) {
+export default function SourceCard({ source, url: legacyUrl, number = null }) {
   const normalized =
     typeof source === 'string'
       ? { url: source, title: source }
@@ -54,7 +54,10 @@ export default function SourceCard({ source, url: legacyUrl }) {
       data-source-id={id || url || title}
     >
       <div className="source-card-top">
-        <span className="source-card-title">{title || url}</span>
+        <span className="source-card-title">
+          {number ? `[${number}] ` : ''}
+          {title || url}
+        </span>
         {sourceType ? (
           <span className="source-card-type">{String(sourceType).replace(/_/g, ' ')}</span>
         ) : null}

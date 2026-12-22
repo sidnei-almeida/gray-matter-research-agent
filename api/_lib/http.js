@@ -35,6 +35,19 @@ export function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
+/** Reports a failed agent run with a real status, so clients can show an error. */
+export function sendAgentError(res, error) {
+  console.error('Agent error:', error);
+  if (error?.name === 'LlmUnavailableError') {
+    const detail = error.rateLimited
+      ? 'The demo hit its model rate limit. Please try again in a minute.'
+      : 'The language model is unavailable right now. Please try again later.';
+    sendJson(res, error.rateLimited ? 429 : 503, { detail });
+    return;
+  }
+  sendJson(res, 500, { detail: 'The request failed. Please try again.' });
+}
+
 /** Optional API key gate — active only when GRAY_MATTER_API_KEY is set. */
 function checkApiKey(req) {
   const expected = process.env.GRAY_MATTER_API_KEY;

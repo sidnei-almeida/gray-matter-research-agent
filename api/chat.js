@@ -1,5 +1,5 @@
 import { invokeAgent } from './_lib/agent.js';
-import { parseJsonBody, sendJson, withApi } from './_lib/http.js';
+import { parseJsonBody, sendAgentError, sendJson, withApi } from './_lib/http.js';
 import { prepareMessages } from './_lib/messages.js';
 import { buildEnrichedResponse } from './_lib/responses.js';
 
@@ -40,19 +40,12 @@ export default withApi(['POST'], async (req, res) => {
       papers: payload.papers,
       confidence: payload.confidence,
       limitations: payload.limitations,
+      degraded: payload.degraded,
       follow_up_questions: payload.follow_up_questions,
       structured: payload.structured,
       processing_time: processingTime,
     });
   } catch (error) {
-    console.error('Chat error:', error);
-    sendJson(res, 200, {
-      message: {
-        role: 'assistant',
-        content: 'Request failed. Please retry with a science or research question.',
-      },
-      processing_time: Math.round(((Date.now() - start) / 1000) * 100) / 100,
-      confidence: 0.0,
-    });
+    sendAgentError(res, error);
   }
 });

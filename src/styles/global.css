@@ -23,7 +23,7 @@ body {
   background-color: var(--bg-primary);
   background-image:
     linear-gradient(rgba(8, 12, 8, 0.72), rgba(8, 12, 8, 0.88)),
-    url('../../images/background 2.png');
+    url('../../images/background.webp');
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;

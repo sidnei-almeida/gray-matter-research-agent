@@ -1,5 +1,5 @@
 import { invokeAgent } from './_lib/agent.js';
-import { parseJsonBody, sendJson, withApi } from './_lib/http.js';
+import { parseJsonBody, sendAgentError, sendJson, withApi } from './_lib/http.js';
 import { buildEnrichedResponse } from './_lib/responses.js';
 
 const MAX_QUESTION_CHARS = 8000;
@@ -38,13 +38,6 @@ export default withApi(['POST'], async (req, res) => {
     payload.depth = depth;
     sendJson(res, 200, payload);
   } catch (error) {
-    console.error('Research error:', error);
-    sendJson(res, 200, {
-      answer: 'Deep research request failed. Try a more specific question.',
-      question,
-      depth,
-      processing_time: Math.round(((Date.now() - start) / 1000) * 100) / 100,
-      confidence: 0.0,
-    });
+    sendAgentError(res, error);
   }
 });

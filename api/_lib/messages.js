@@ -2,21 +2,10 @@
 
 import { FACT_GUARDS, SYSTEM_MESSAGE } from './prompts.js';
 
-export const MAX_HISTORY_MESSAGES = 10;
+export const MAX_HISTORY_MESSAGES = 6;
+// Groq's free tier allows 8K tokens per minute, so long past answers are trimmed.
+const MAX_HISTORY_CHARS = 1200;
 export const MAX_MESSAGE_CHARS = 4000;
-
-const UI_NOISE_MARKERS = [
-  'lab vitals',
-  'gray matter labs',
-  'welcome to gray matter',
-  'suggested prompt',
-  'typing...',
-  'loading...',
-  '__mock__',
-  'tool descriptions',
-  'sidebar',
-  'ui card',
-];
 
 export function buildSystemPrompt() {
   return `${SYSTEM_MESSAGE}\n\n${FACT_GUARDS}`;
@@ -29,20 +18,12 @@ function normalizeRole(role) {
   return null;
 }
 
-function isUiNoise(content) {
-  const lower = content.trim().toLowerCase();
-  if (!lower) return true;
-  if (lower.startsWith('{') && content.length > 500) return true;
-  return UI_NOISE_MARKERS.some((marker) => lower.includes(marker));
-}
-
 function isSkippableContent(content) {
   const stripped = content.trim();
   if (!stripped) return true;
   const lower = stripped.toLowerCase();
   if (['loading', 'loading...', 'typing...', 'error', 'failed'].includes(lower)) return true;
-  if (lower.startsWith('[error') || lower.startsWith('error:')) return true;
-  return isUiNoise(stripped);
+  return false;
 }
 
 /** Normalize an inbound message to `{role, content}` or null if it should be dropped. */
@@ -75,9 +56,12 @@ export function formatMessagesForLlm(systemPrompt, history, userInput) {
     .filter(Boolean);
 
   formattedHistory = dedupeConsecutiveMessages(formattedHistory);
-  formattedHistory = formattedHistory.slice(-MAX_HISTORY_MESSAGES);
+  formattedHistory = formattedHistory
+    .slice(-MAX_HISTORY_MESSAGES)
+    .map((m) => ({ ...m, content: m.content.slice(0, MAX_HISTORY_CHARS) }));
 
-  const currentInput = String(userInput ?? '').trim().slice(0, MAX_MESSAGE_CHARS);
+  // Holds the evidence and instructions, so it must not be cut like a chat message.
+  const currentInput = String(userInput ?? '').trim();
 
   const last = formattedHistory[formattedHistory.length - 1];
   if (last && last.role === 'user' && last.content === currentInput) {
@@ -117,17 +101,8 @@ export function isHeisenbergNameResponse(message) {
 export function extractConversation(rawMessages) {
   const conversation = (rawMessages || []).map(messageToDict).filter(Boolean);
 
-  let lastUser = null;
-  for (let i = conversation.length - 1; i >= 0; i -= 1) {
-    if (conversation[i].role === 'user') {
-      lastUser = conversation[i].content;
-      break;
-    }
-  }
+  const lastIndex = conversation.findLastIndex((m) => m.role === 'user');
+  if (lastIndex === -1) return { history: conversation, query: null };
 
-  const history = lastUser
-    ? conversation.filter((m) => !(m.role === 'user' && m.content === lastUser))
-    : conversation;
-
-  return { history, query: lastUser };
+  return { history: conversation.slice(0, lastIndex), query: conversation[lastIndex].content };
 }

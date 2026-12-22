@@ -26,16 +26,9 @@ export const labTools = [
   {
     id: 'calc',
     title: 'Scientific Calculations',
-    description: 'Compute, analyze, and visualize data',
+    description: 'Evaluate expressions exactly',
     status: 'Ready',
   },
-];
-
-export const labVitals = [
-  { label: 'Computational Power', value: '87%', progress: 87 },
-  { label: 'Data Sources Active', value: '128', progress: 65 },
-  { label: 'Models Loaded', value: '12', progress: 75 },
-  { label: 'Lab Status', value: 'Optimal', isStatus: true },
 ];
 
 export const periodicElements = [
@@ -51,21 +44,15 @@ export const suggestedPrompts = [
   'Explain crystal nucleation and purity',
   'Find recent papers about AI in healthcare',
   'Compare CRISPR delivery methods for in vivo applications',
-  'Calculate reaction yield from limiting reagent data',
+  'Calculate the molar mass of caffeine, C8H10N4O2',
   'Summarize breakthroughs in solid-state batteries',
 ];
 
-export const chatStatusBadges = [
-  { id: 'arxiv', label: 'ArXiv ready' },
-  { id: 'web', label: 'Web ready' },
-  { id: 'calc', label: 'Calculator ready' },
-];
-
 export const composerShortcuts = [
-  { id: 'arxiv', label: 'arXiv' },
-  { id: 'web', label: 'Web' },
-  { id: 'wiki', label: 'Wiki' },
-  { id: 'calc', label: 'Calc' },
+  { id: 'arxiv', label: 'arXiv', prompt: 'Find papers on ' },
+  { id: 'web', label: 'Web', prompt: 'Search the web for ' },
+  { id: 'wiki', label: 'Wiki', prompt: 'Explain ' },
+  { id: 'calc', label: 'Calc', prompt: 'Calculate ' },
 ];
 
 export const MAX_INPUT_LENGTH = 2000;

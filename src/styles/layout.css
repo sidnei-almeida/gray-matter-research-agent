@@ -681,7 +681,7 @@
   pointer-events: none;
   background:
     linear-gradient(90deg, rgba(5, 8, 5, 0.92) 0%, rgba(5, 8, 5, 0.55) 45%, transparent 72%),
-    url('../../images/side.png') right center / 42% auto no-repeat;
+    url('../../images/side.webp') right center / 42% auto no-repeat;
   opacity: 0.35;
 }
 

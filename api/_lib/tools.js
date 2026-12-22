@@ -1,20 +1,22 @@
 /** Tool implementations and multi-tool execution. */
 
-import { evaluate } from 'mathjs';
+import { all, create } from 'mathjs';
 
 import {
-  formatStructuredResultForAgent,
   resolveArxivTopic,
   searchScientificPapersStructured,
   wantsRecentPapers,
 } from './arxivSearch.js';
-import { isExplicitPaperRequest, isToolingIntent, RECENT_KEYWORDS } from './router.js';
+import { mentionsRecency } from './router.js';
 import { searchWeb } from './webSearch.js';
 import { lookupWikipedia } from './wikipedia.js';
 
-// Execution order: web/wikipedia before arXiv unless it is an explicit paper search.
-const TOOL_ORDER_PAPER_FIRST = ['arxiv', 'web_search', 'wikipedia', 'calculator'];
-const TOOL_ORDER_WEB_FIRST = ['web_search', 'wikipedia', 'arxiv', 'calculator'];
+const TOOL_LABELS = {
+  arxiv: 'arXiv',
+  wikipedia: 'Wikipedia',
+  web_search: 'Web search',
+  calculator: 'Calculator',
+};
 
 export function makeEvidence(fields) {
   return {
@@ -29,60 +31,48 @@ export function makeEvidence(fields) {
   };
 }
 
-function toolExecutionOrder(state) {
-  const intent = state.intent?.intent || 'general_chat';
-  const required = state.intent?.tools_required || [];
-
-  const paperFirst =
-    intent === 'paper_search' ||
-    (required.includes('arxiv') && isExplicitPaperRequest(state.user_query));
-
-  const base = paperFirst ? TOOL_ORDER_PAPER_FIRST : TOOL_ORDER_WEB_FIRST;
-
-  const ordered = base.filter((t) => required.includes(t));
-  for (const tool of required) {
-    if (!ordered.includes(tool)) ordered.push(tool);
-  }
-  return ordered;
-}
-
-function arxivWeakOrClarification(structured) {
-  if (structured?.type === 'clarification') return true;
-  const papers = structured?.papers || [];
-  return structured?.type === 'paper_results' && papers.length === 0;
-}
-
-function shouldContinueAfterWeakArxiv(state) {
-  if (!state.intent) return false;
-  if (isToolingIntent(state.intent.intent)) return true;
-  if (state.intent.intent === 'concept_explanation') return true;
-  return !isExplicitPaperRequest(state.user_query);
-}
-
 // --- Individual tools ---
 
+const MAX_EXPRESSION_CHARS = 300;
+const math = create(all);
+const evaluate = math.evaluate;
+
+// Expressions come from users and the LLM; see mathjs.org/docs/expressions/security.html
+const blocked = (name) => () => {
+  throw new Error(`Function ${name} is disabled`);
+};
+math.import(
+  Object.fromEntries(
+    ['import', 'createUnit', 'evaluate', 'parse', 'simplify', 'derivative', 'resolve', 'reviver'].map(
+      (name) => [name, blocked(name)]
+    )
+  ),
+  { override: true }
+);
+
+/** Evaluates an expression; throws when it is not valid math. */
 export function calculator(expression) {
-  try {
-    // Preserve the Python behaviour where `log` is base-10 and `ln` is natural log.
-    const normalized = String(expression).replace(
-      /\b(log10|log|ln)\b/g,
-      (match) => (match === 'ln' ? 'log' : 'log10')
-    );
-    const result = evaluate(normalized);
-    return String(result);
-  } catch (error) {
-    return `Calculation error: ${error.message}`;
-  }
+  const text = String(expression).trim();
+  if (!text || text.length > MAX_EXPRESSION_CHARS) throw new Error('Unsupported expression');
+
+  const normalized = text
+    // `log` is base-10 and `ln` is natural log.
+    .replace(/\b(log10|log|ln)\b/g, (match) => (match === 'ln' ? 'log' : 'log10'))
+    .replace(/(\d+(?:\.\d+)?)\s*%\s*(?:of|de)\s+/gi, '($1/100) * ');
+
+  const result = evaluate(normalized);
+  if (result === undefined || typeof result === 'function') throw new Error('No numeric result');
+  return math.format(result, { precision: 12 });
 }
 
 export function extractCalcExpression(query) {
   const patterns = [
     /(?:calculate|compute|eval(?:uate)?)\s+(.+)/i,
-    /(?:what is|how much is)\s+([\d\s+\-*/().^]+)/i,
+    /(?:what is|how much is|quanto (?:é|e))\s+(\d[\d\s+\-*/().^%]*(?:(?:of|de)\s+[\d.]+)?)/i,
   ];
   for (const pattern of patterns) {
     const match = String(query).match(pattern);
-    if (match?.[1]) return match[1].trim();
+    if (match?.[1]) return match[1].trim().replace(/[?.]+$/, '');
   }
 
   const matches = String(query).match(/[\d+\-*/().^\s]+/g) || [];
@@ -92,12 +82,11 @@ export function extractCalcExpression(query) {
   return null;
 }
 
-export function runCalculator(query) {
-  const expr = extractCalcExpression(query) || query;
+export function runCalculator(query, expression = '') {
+  const expr = expression || extractCalcExpression(query) || query;
   const result = calculator(expr);
   return makeEvidence({
     title: `Calculation: ${expr}`,
-    url: '',
     source_type: 'calculation',
     snippet: result,
     relevance_score: 1.0,
@@ -114,7 +103,7 @@ export async function runWikipedia(query) {
       title: `Wikipedia: ${article.title}`,
       url: article.url,
       source_type: 'wikipedia',
-      snippet: article.summary.slice(0, 800),
+      snippet: article.summary.slice(0, 1500),
       relevance_score: 0.75,
     }),
   ];
@@ -136,142 +125,86 @@ export async function runWeb(query) {
 }
 
 export async function runArxiv(query, { userQuery = null, depth = 'standard', recentOnly = false } = {}) {
-  const original = userQuery || query;
-  const topic = resolveArxivTopic(original, query);
-  const maxPapers = depth === 'deep' ? 5 : 3;
+  // Without the classifier, the topic has to be extracted from the raw message.
+  const topic = userQuery ? resolveArxivTopic(userQuery, query) : query;
 
   const structured = await searchScientificPapersStructured(topic, {
-    maxPapers,
-    recentOnly: recentOnly || wantsRecentPapers(original),
+    maxPapers: depth === 'deep' ? 5 : 3,
+    recentOnly: recentOnly || wantsRecentPapers(userQuery || query),
   });
 
-  const evidence = [];
-  if (structured?.type === 'paper_results') {
-    for (const paper of structured.papers || []) {
-      const score = paper.relevanceScore || 0;
-      evidence.push(
-        makeEvidence({
-          title: paper.title || '',
-          url: paper.url || '',
-          source_type: 'arxiv',
-          snippet: String(paper.summary || '').slice(0, 600),
-          relevance_score: Math.min(1.0, score / 20.0),
-          metadata: {
-            authors: paper.authors,
-            year: paper.year,
-            categories: paper.categories,
-            whyItMatches: paper.whyItMatches,
-            pdfUrl: paper.pdfUrl,
-          },
-        })
-      );
-    }
-  }
+  const papers = structured?.papers || [];
+  const evidence = papers.map((paper) =>
+    makeEvidence({
+      title: paper.title || '',
+      url: paper.url || '',
+      source_type: 'arxiv',
+      snippet: String(paper.summary || ''),
+      relevance_score: Math.min(1.0, 0.5 + (paper.relevanceScore || 0) / 40),
+      metadata: {
+        authors: paper.authors,
+        year: paper.year,
+        categories: paper.categories,
+        whyItMatches: paper.whyItMatches,
+        pdfUrl: paper.pdfUrl,
+      },
+    })
+  );
 
-  return { formatted: formatStructuredResultForAgent(structured), structured, evidence };
+  return { structured, papers, evidence };
 }
 
 // --- Orchestration ---
 
-async function runWebFallback(state, query) {
-  if (state.tools_used.includes('web_search')) return;
-  try {
-    const evs = await runWeb(query);
-    state.tools_used.push('web_search');
-    state.evidence.push(...evs);
-    state.limitations.push(
-      'arXiv had no strong matches; supplemented with web search for tooling context.'
-    );
-  } catch (error) {
-    console.warn('Web fallback failed:', error.message);
-    state.limitations.push('Web fallback search encountered an error.');
-  }
-}
-
+/** Runs the selected tools in parallel; one failing tool never fails the request. */
 export async function executeTools(state) {
-  if (!state.intent) return state;
+  const { intent } = state;
+  const query = intent.query_rewrite || state.user_query;
+  const tools = new Set(intent.tools_required);
 
-  const query = state.intent.query_rewrite || state.user_query;
-  const tools = toolExecutionOrder(state);
-  const recent = RECENT_KEYWORDS.some((kw) => query.toLowerCase().includes(kw));
-  let arxivWeak = false;
-
-  for (const tool of tools) {
-    try {
-      if (tool === 'calculator') {
-        state.tools_used.push('calculator');
-        state.evidence.push(runCalculator(query));
-      } else if (tool === 'wikipedia') {
-        const evs = await runWikipedia(query);
-        state.tools_used.push('wikipedia');
-        state.evidence.push(...evs);
-      } else if (tool === 'web_search') {
-        const evs = await runWeb(query);
-        state.tools_used.push('web_search');
-        state.evidence.push(...evs);
-      } else if (tool === 'arxiv') {
-        const { structured, evidence } = await runArxiv(query, {
-          userQuery: state.user_query,
-          depth: state.depth,
-          recentOnly: recent,
-        });
-        state.paper_search = structured;
-
-        if (arxivWeakOrClarification(structured)) {
-          arxivWeak = true;
-          if (shouldContinueAfterWeakArxiv(state)) {
-            state.limitations.push(
-              'arXiv search did not return strong paper matches ' +
-                '(not required for tooling/technology questions).'
-            );
-            continue;
-          }
-
-          state.tools_used.push('search_scientific_papers');
-          state.intent.needs_clarification = true;
-          state.intent.clarification_question = structured.message || '';
-          const options = structured.options || [];
-          if (options.length) {
-            state.intent.clarification_question +=
-              '\n\n' + options.map((o) => `- ${o}`).join('\n');
-          }
-          return state;
-        }
-
-        state.tools_used.push('search_scientific_papers');
-        state.papers = structured.papers || [];
-        state.evidence.push(...evidence);
-      }
-    } catch (error) {
-      console.warn(`Tool ${tool} failed:`, error.message);
-      state.limitations.push(`${tool} search encountered an error.`);
-    }
+  // Deep research always combines the literature with the live web.
+  if (state.depth === 'deep' && intent.intent !== 'calculation') {
+    tools.add('arxiv').add('web_search');
   }
 
-  if (arxivWeak && shouldContinueAfterWeakArxiv(state)) {
-    await runWebFallback(state, state.user_query);
-  }
-
-  if (
-    state.depth === 'deep' &&
-    state.intent?.tools_optional?.includes('arxiv') &&
-    !state.tools_used.includes('search_scientific_papers')
-  ) {
-    try {
-      const { structured, evidence } = await runArxiv(query, {
-        userQuery: state.user_query,
+  const runners = {
+    calculator: async () => [runCalculator(state.user_query, intent.calc_expression)],
+    wikipedia: () => runWikipedia(intent.topic || query),
+    web_search: () => runWeb(query),
+    arxiv: async () => {
+      const { structured, papers, evidence } = await runArxiv(query, {
+        userQuery: intent.from_llm ? null : state.user_query,
         depth: state.depth,
-        recentOnly: recent,
+        recentOnly: mentionsRecency(state.user_query) || mentionsRecency(query),
       });
       state.paper_search = structured;
-      if (!arxivWeakOrClarification(structured)) {
-        state.tools_used.push('search_scientific_papers');
-        state.papers = structured.papers || [];
-        state.evidence.push(...evidence);
-      }
-    } catch (error) {
-      console.warn('Optional arXiv (deep) failed:', error.message);
-    }
+      state.papers = papers;
+      return evidence;
+    },
+  };
+  const labels = { arxiv: 'search_scientific_papers' };
+
+  const collect = async (names) => {
+    await Promise.all(
+      names.map(async (name) => {
+        state.tools_used.push(labels[name] || name);
+        try {
+          const found = await runners[name]();
+          state.evidence.push(...found);
+          if (!found.length) state.limitations.push(`${TOOL_LABELS[name]} returned no relevant results.`);
+        } catch (error) {
+          console.warn(`Tool ${name} failed:`, error.message);
+          state.limitations.push(`${TOOL_LABELS[name]} failed for this question.`);
+        }
+      })
+    );
+  };
+
+  await collect([...tools]);
+
+  // A research question with nothing found gets one more chance on the web.
+  if (tools.size && !state.evidence.length && !tools.has('web_search') && !tools.has('calculator')) {
+    await collect(['web_search']);
   }
 
   return state;

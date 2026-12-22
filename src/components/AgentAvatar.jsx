@@ -1,4 +1,4 @@
-import headImg from '../../images/head.png';
+import headImg from '../../images/head.webp';
 
 export default function AgentAvatar({ size = 'md', className = '' }) {
   return (

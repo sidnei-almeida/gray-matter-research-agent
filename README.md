@@ -5,14 +5,14 @@
 <h1 align="center">Gray Matter LABS</h1>
 
 <p align="center">
-  <strong>React · Vite · LangChain Agent · ArXiv · Wikipedia · Live Web</strong><br />
+  <strong>React · Vite · Groq Agent · ArXiv · Wikipedia · Live Web</strong><br />
   <em>A precision research chat workspace with a dark-lab aesthetic and multi-session notebooks.</em>
 </p>
 
 <p align="center">
   <a href="https://github.com/sidnei-almeida/gray-matter-research-agent"><strong>View on GitHub</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://salmeida-langchain-agent.hf.space">Agent API (Hugging Face)</a>
+  <a href="https://gray-matter-research-agent.vercel.app">Live demo</a>
   &nbsp;·&nbsp;
   <a href="#deploy-on-vercel">Deploy on Vercel</a>
 </p>
@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white" alt="Vite 6" />
   <img src="https://img.shields.io/badge/Lucide-Icons-F56565?logo=lucide&logoColor=white" alt="Lucide" />
   <img src="https://img.shields.io/badge/Markdown-GFM-000000?logo=markdown&logoColor=white" alt="Markdown GFM" />
-  <img src="https://img.shields.io/badge/Agent-LangChain-1C3C3C?logo=langchain&logoColor=white" alt="LangChain" />
+  <img src="https://img.shields.io/badge/Agent-Groq-F55036" alt="Groq" />
   <img src="https://img.shields.io/badge/Storage-localStorage-97C455" alt="localStorage" />
   <img src="https://img.shields.io/badge/Deploy-Vercel-000000?logo=vercel&logoColor=white" alt="Vercel" />
 </p>
@@ -52,17 +52,18 @@ flowchart LR
   USER[Researcher]
   UI[Gray Matter LABS UI]
   LS[(localStorage)]
-  API[LangChain Agent API]
+  API[Agent API on Vercel]
   ARXIV[arXiv API]
   WIKI[Wikipedia REST]
-  WEB[DuckDuckGo IA]
+  WEB[Tavily / DuckDuckGo]
 
   USER --> UI
   UI <--> LS
   UI --> API
-  UI -.-> ARXIV
-  UI -.-> WIKI
-  UI -.-> WEB
+  API --> GROQ[Groq LLM]
+  API --> ARXIV
+  API --> WIKI
+  API --> WEB
 ```
 
 ---
@@ -79,8 +80,8 @@ flowchart LR
 ### Chat & agent
 
 - User / assistant bubbles with loading and error states
-- Last **8 messages** sent as `conversationHistory` to the agent (API-ready, backend may ignore until wired)
-- **Research Agent** via `POST /api/chat` with graceful mock fallback when the API is unreachable
+- Last **8 messages** sent as `conversationHistory` to the agent
+- **Research Agent** via `POST /api/chat`; failures are shown as errors, never as fake answers
 - Suggested prompts and composer shortcuts for faster input
 
 ### Lab tools (UI)
@@ -90,9 +91,9 @@ flowchart LR
 | **ArXiv** | Preprint and paper discovery (`export.arxiv.org`) |
 | **Wikipedia** | REST knowledge lookups |
 | **Live Web** | DuckDuckGo Instant Answer (no API key) |
-| **Scientific Calculations** | Client-side math via Math.js |
+| **Scientific Calculations** | Server-side math via Math.js |
 
-Tool routing and dedicated service modules live under `src/services/` for the next integration phase.
+Tool routing and execution live in `api/_lib/`.
 
 ### Experience polish
 
@@ -127,7 +128,6 @@ Tokens: `src/styles/tokens.css`, `global.css`, `layout.css`, `native-theme.css`,
 | Framework | React 19 + Vite 6 |
 | Icons | Lucide React |
 | Markdown | `react-markdown` + `remark-gfm` + `rehype-highlight` |
-| Charts | Recharts (Lab Vitals) |
 | Math | Math.js |
 | State | React hooks + `localStorage` (no Redux) |
 | Agent API | Node serverless functions in `api/` (same Vercel project) |
@@ -148,9 +148,12 @@ runtime, no separate backend to deploy. The frontend calls it same-origin at `/a
 | `/api/query` | POST | Single question — `{question}` |
 | `/api/research` | POST | Deep research — `{question, depth, max_sources}` |
 
-Pipeline: **classify intent → plan → run tools → rank evidence → synthesize → verify**.
+Pipeline: **classify intent → plan → run tools in parallel → rank evidence → synthesize → check citations**.
 Tools are arXiv (ranked with relevance scoring), Wikipedia, web search, and a calculator.
 Tooling questions (vector DBs, RAG stacks, FAISS) route web-first rather than arXiv-first.
+
+If a Groq model is retired or rate-limited, the next model in the chain answers. Citations that no
+retrieved source supports are removed. Run the tests with `npm test`.
 
 Source lives in `api/` — handlers at the top level, pipeline modules under `api/_lib/`.
 
@@ -176,7 +179,7 @@ frontend at a different backend origin.
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `GROQ_API_KEY` | **yes** | Powers classification, synthesis and revision |
-| `GROQ_MODEL` | no | Defaults to `llama-3.3-70b-versatile` |
+| `GROQ_MODEL` | no | Tried first. Defaults to `openai/gpt-oss-120b`, then `openai/gpt-oss-20b` |
 | `TAVILY_API_KEY` | no | Better web results; falls back to DuckDuckGo when unset |
 | `GRAY_MATTER_API_KEY` | no | Gates the API behind `X-API-Key` / Bearer |
 | `CORS_ORIGINS` | no | Comma-separated allowlist; `*` by default |

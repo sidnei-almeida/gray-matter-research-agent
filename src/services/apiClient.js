@@ -49,21 +49,11 @@ export async function requestJson(url, options = {}, timeout = REQUEST_TIMEOUT_M
 export function formatApiError(error) {
   const message = error?.message || 'Unknown error';
 
-  if (message.includes('Failed to fetch') || message.includes('NetworkError')) {
-    return 'Connection error. Check if the API is online and your internet connection.';
+  if (error?.status === 404) return 'The research API was not found. Check the deployment.';
+  if (error?.status) return message; // the API already sends a readable reason
+  if (/failed to fetch|networkerror|load failed/i.test(message)) {
+    return 'Could not reach the lab. Check your connection and try again.';
   }
-  if (message.includes('CORS')) {
-    return 'CORS error. The API needs to allow requests from your domain.';
-  }
-  if (message.includes('500')) {
-    return 'Internal server error. The API may be experiencing issues.';
-  }
-  if (message.includes('404')) {
-    return 'Endpoint not found. Please check if the API is configured correctly.';
-  }
-  if (message.includes('timed out')) {
-    return 'Request timed out. The lab may be cold-starting — try again in a moment.';
-  }
-
+  if (message.includes('timed out')) return 'The lab took too long to answer. Please try again.';
   return message;
 }

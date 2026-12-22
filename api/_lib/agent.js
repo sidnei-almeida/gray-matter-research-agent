@@ -1,20 +1,15 @@
 /**
  * Research pipeline orchestration:
- * classify → plan → tools → rank → synthesize → verify.
+ * classify → plan → tools → rank → synthesize → check citations.
  */
 
-import {
-  computeConfidence,
-  markSourcesUsedInAnswer,
-  rankEvidence,
-} from './evidence.js';
+import { computeConfidence, rankEvidence, resolveCitations } from './evidence.js';
 import { extractConversation, isHeisenbergNameResponse } from './messages.js';
 import { buildResearchPlan } from './planner.js';
 import { HEISENBERG_ACK_REPLY } from './prompts.js';
 import { classifyIntent } from './router.js';
 import { synthesizeAnswer } from './synthesizer.js';
 import { executeTools } from './tools.js';
-import { reviseIfNeeded, verifyAnswer } from './verifier.js';
 
 const VALID_DEPTHS = ['quick', 'standard', 'deep'];
 
@@ -33,34 +28,41 @@ function makeState(fields) {
     paper_search: null,
 
     answer: '',
-    confidence: 0.5,
+    confidence: null,
     limitations: [],
     follow_up_questions: [],
 
-    verification_passed: true,
-    verification_notes: [],
+    degraded: false,
     ...fields,
   };
 }
 
-function suggestFollowUps(state) {
-  if (state.intent?.needs_clarification) return [];
+// Sent verbatim as the user's next message, so they read as user requests.
+const FOLLOW_UPS = {
+  en: {
+    paper: (t) => `Summarize the paper "${t}"`,
+    papers: (t) => `Find recent papers on ${t}`,
+    explain: (t) => `Explain ${t} in simple terms`,
+  },
+  pt: {
+    paper: (t) => `Resuma o artigo "${t}"`,
+    papers: (t) => `Busque artigos recentes sobre ${t}`,
+    explain: (t) => `Explique ${t} de forma simples`,
+  },
+  es: {
+    paper: (t) => `Resume el artículo "${t}"`,
+    papers: (t) => `Busca artículos recientes sobre ${t}`,
+    explain: (t) => `Explica ${t} de forma sencilla`,
+  },
+};
 
-  const followUps = [];
-  if (state.papers.length) {
-    followUps.push('Would you like a deeper summary of any specific paper?');
-  }
-  if (state.intent?.intent === 'concept_explanation') {
-    followUps.push('Would you like recent papers on this topic?');
-  }
-  if (
-    ['mixed_research', 'web_research', 'technology_discovery', 'tool_comparison'].includes(
-      state.intent?.intent
-    )
-  ) {
-    followUps.push('Should I search arXiv for peer-reviewed sources?');
-  }
-  return followUps.slice(0, 3);
+function suggestFollowUps(state) {
+  const { intent, papers } = state;
+  if (!intent.topic || !intent.tools_required.length || intent.intent === 'calculation') return [];
+
+  const text = FOLLOW_UPS[intent.language] || FOLLOW_UPS.en;
+  if (papers.length) return [text.paper(papers[0].title), text.explain(intent.topic)];
+  return [text.papers(intent.topic)];
 }
 
 function toResultDict(state) {
@@ -83,6 +85,7 @@ function toResultDict(state) {
     limitations: state.limitations,
     follow_up_questions: state.follow_up_questions,
     paper_search: state.paper_search,
+    degraded: state.degraded,
   };
 }
 
@@ -107,15 +110,15 @@ export async function research(query, options = {}) {
 
   if (isHeisenbergNameResponse(query)) {
     state.answer = HEISENBERG_ACK_REPLY;
-    state.confidence = 1.0;
+    state.confidence = null;
     return state;
   }
 
-  state.intent = await classifyIntent(query, state.depth);
+  state.intent = await classifyIntent(query, state.depth, history);
 
   if (state.intent.needs_clarification && state.intent.clarification_question) {
     state.answer = state.intent.clarification_question;
-    state.confidence = 0.3;
+    state.confidence = null;
     state.research_plan = ['Clarify ambiguous query before searching'];
     return state;
   }
@@ -123,20 +126,11 @@ export async function research(query, options = {}) {
   state.research_plan = buildResearchPlan(state.intent);
   await executeTools(state);
 
-  // A tool run (e.g. a weak arXiv match) can raise a clarification mid-pipeline.
-  if (state.intent.needs_clarification) {
-    state.answer = state.intent.clarification_question;
-    state.confidence = 0.3;
-    return state;
-  }
-
   rankEvidence(state);
   await synthesizeAnswer(state);
-  verifyAnswer(state);
-  await reviseIfNeeded(state);
+  resolveCitations(state);
 
   state.confidence = computeConfidence(state);
-  markSourcesUsedInAnswer(state, state.answer);
   state.follow_up_questions = suggestFollowUps(state);
 
   return state;
@@ -161,7 +155,7 @@ export async function invokeAgent(inputs = {}) {
       research_plan: [],
       sources: [],
       papers: [],
-      confidence: 0.45,
+      confidence: null,
       limitations: [],
       follow_up_questions: [],
       paper_search: null,

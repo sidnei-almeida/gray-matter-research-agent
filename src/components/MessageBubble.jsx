@@ -37,7 +37,7 @@ export default function MessageBubble({
   const isLoading = status === 'loading';
   const isError = status === 'error';
   const showLowConfidence =
-    !isLoading && !isError && isLowConfidence(confidence, confidenceScore, intent);
+    !isLoading && !isError && isLowConfidence(confidence, confidenceScore);
   const confidenceLabel = formatConfidenceLabel(confidence, confidenceScore);
   const activeTools = toolsUsed?.length ? toolsUsed : toolUsed ? [toolUsed] : [];
 
@@ -98,8 +98,8 @@ export default function MessageBubble({
         )}
 
         {!isLoading && !isError && researchPlan?.length > 0 && (
-          <section className="message-trace" aria-label="Research plan">
-            <h3 className="message-section-title">Agent trace</h3>
+          <details className="message-trace">
+            <summary className="message-section-title">Agent trace</summary>
             <ol className="message-trace-list">
               {researchPlan.map((step) => (
                 <li key={`${step.index}-${step.step}`}>
@@ -108,14 +108,16 @@ export default function MessageBubble({
                 </li>
               ))}
             </ol>
-          </section>
+          </details>
         )}
 
         {!isLoading && !isError && (confidenceScore != null || limitations?.length > 0) && (
           <section className="message-confidence-block">
             {confidenceScore != null ? (
               <>
-                <p className="message-confidence-header">Confidence</p>
+                <p className="message-confidence-header" title="How many independent sources the answer cites. Not a probability of being correct.">
+                  Source support
+                </p>
                 <div className="message-confidence-meter">
                   <div className="message-confidence-track">
                     <div
@@ -127,9 +129,6 @@ export default function MessageBubble({
                   </div>
                   <span className="message-confidence-pct">
                     {Math.round(Number(confidenceScore) * 100)}%
-                  </span>
-                  <span className="message-confidence-raw">
-                    ({Number(confidenceScore).toFixed(2)})
                   </span>
                 </div>
               </>
@@ -151,8 +150,7 @@ export default function MessageBubble({
 
         {showLowConfidence && (
           <div className="message-clarification card" role="note">
-            The agent has low confidence in this answer. Consider refining your question or reviewing the cited
-            sources before acting on this output.
+            No retrieved source backs this answer. Check it independently before relying on it.
           </div>
         )}
 
@@ -168,12 +166,12 @@ export default function MessageBubble({
         )}
 
         {!isLoading && sources?.length > 0 && (
-          <section className="message-sources" aria-label="Sources">
-            <h3 className="message-section-title">Sources</h3>
+          <details className="message-sources" open={!papers?.length}>
+            <summary className="message-section-title">Sources ({sources.length})</summary>
             {sources.map((source, index) => (
-              <SourceCard key={getSourceKey(source, index)} source={source} />
+              <SourceCard key={getSourceKey(source, index)} source={source} number={index + 1} />
             ))}
-          </section>
+          </details>
         )}
 
         {!isLoading && !isError && followUpQuestions?.length > 0 && (
